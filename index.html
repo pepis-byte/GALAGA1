@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Practica 3.5 - Rat Escape: Vertical Survival</title>
+    <link rel="stylesheet" href="./style.css">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+            "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+        }
+    }
+    </script>
+</head>
+<body>
+    <div id="topInfo">
+        <strong id="levelTitle">NIVEL 1/3</strong><br>
+        <span id="levelObjective">Objetivo: Sube por las cajas hasta la escotilla de salida en el norte.</span>
+        <hr>
+        WASD: mover y girar | S: giro 180° | Espacio: saltar<br>
+        Click izq: ataque 1 (Rojo) | Click der: ataque 2 (Azul)
+        <hr>
+        Tiempo: <span id="gameTime">00:00</span> |
+        Enemigos: <span id="enemyCount">0</span>
+    </div>
+
+    <div id="status">Inicializando escenario...</div>
+    <div id="loading">Cargando escenario y personaje...</div>
+
+    <div id="healthPanel">
+        <div id="healthLabel">VIDA: 100 / 110%</div>
+        <div id="healthBar">
+            <div id="healthFill"></div>
+        </div>
+    </div>
+
+    <div id="gameOver">
+        <h1>PERSONAJE DERROTADO</h1>
+        <p>La partida ha terminado.</p>
+        <button id="restartButton">Reiniciar partida</button>
+    </div>
+
+    <div id="victoryScreen" style="display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); z-index: 20; align-items: center; justify-content: center; flex-direction: column; text-align: center;">
+        <h1 style="color: #38bdf8; font-size: 46px; margin-bottom: 10px;">¡ESCAPASTE DEL COMPLEJO!</h1>
+        <p id="victoryStats" style="font-size: 18px; margin-bottom: 24px;">Completaste los 3 niveles.</p>
+        <button id="playAgainButton" style="padding: 12px 25px; background: #0284c7; border: none; color: white; border-radius: 6px; cursor: pointer; font-size: 16px;">Jugar de nuevo</button>
+    </div>
+
+    <script type="module" src="./js/main.js"></script>
+</body>
+</html>
