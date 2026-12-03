@@ -6,6 +6,7 @@ import { CONFIG, ASSETS, GROUP } from './config.js';
 import { state } from './state.js';
 import { scene, renderer, camera } from './world.js';
 import { physicsWorld } from './physics.js';
+import { playJumpSound } from './audio.js';
 
 export let playerBody = null;
 export let attackSensorBody = null;
@@ -15,6 +16,9 @@ export let mixer = null;
 const actions = {};
 const forwardDirection = new THREE.Vector3();
 const rightDirection = new THREE.Vector3();
+
+const COYOTE_TIME_MAX = 0.14;
+let coyoteTimer = 0;
 
 export function initPlayerPhysics() {
     playerBody = new CANNON.Body({
@@ -115,12 +119,7 @@ export async function loadCharacterAndAnimations(onStatus) {
 
         characterMesh = new THREE.Group();
         characterMesh.add(fbx);
-
-        // === [CAMBIO 1ª PERSONA / VR] ===
-        // Ocultamos el cuerpo completo en 1ª persona para que la cabeza/torso no tape la cámara
         characterMesh.visible = !CONFIG.FIRST_PERSON;
-        // ================================
-
         scene.add(characterMesh);
 
         mixer = new THREE.AnimationMixer(fbx);
@@ -155,9 +154,7 @@ export async function loadCharacterAndAnimations(onStatus) {
     } catch (error) {
         console.warn("No se encontró el FBX del personaje, usando modelo de respaldo:", error);
         characterMesh = createFallbackCharacter();
-        // === [CAMBIO 1ª PERSONA / VR] ===
         characterMesh.visible = !CONFIG.FIRST_PERSON;
-        // ================================
         scene.add(characterMesh);
     }
 }
@@ -183,8 +180,6 @@ export function playAction(name, fadeTime = 0.16) {
 }
 
 export function getPlayerForward() {
-    // === [CAMBIO 1ª PERSONA / VR] ===
-    // Si estamos en Meta Quest 3 (WebXR), usamos la dirección horizontal hacia donde mira el visor
     if (renderer.xr && renderer.xr.isPresenting) {
         camera.getWorldDirection(forwardDirection);
         forwardDirection.y = 0;
@@ -192,19 +187,15 @@ export function getPlayerForward() {
             return forwardDirection.normalize();
         }
     }
-    // ================================
 
     forwardDirection.set(-Math.sin(state.playerYaw), 0, -Math.cos(state.playerYaw));
     return forwardDirection.normalize();
 }
 
 export function getPlayerRight() {
-    // === [CAMBIO 1ª PERSONA / VR] ===
-    // Vector lateral derecho para hacer strafe (A/D) en primera persona y VR
     const forward = getPlayerForward();
     rightDirection.set(-forward.z, 0, forward.x);
     return rightDirection.normalize();
-    // ================================
 }
 
 export function triggerAttack(type) {
@@ -219,31 +210,49 @@ export function triggerAttack(type) {
     playAction(type === 1 ? "attack1" : "attack2", 0.08);
 }
 
-export function refreshGroundedState() {
+export function refreshGroundedState(delta = 0.016) {
+    let hasPhysicsSupport = false;
+
+    for (const contact of physicsWorld.contacts) {
+        if (contact.bi !== playerBody && contact.bj !== playerBody) continue;
+        const normalUp = contact.bj === playerBody ? contact.ni.y : -contact.ni.y;
+        if (normalUp > 0.35) {
+            hasPhysicsSupport = true;
+            break;
+        }
+    }
+
     const feetY = playerBody.position.y - CONFIG.PLAYER_HALF_HEIGHT;
-    const nearFloor = feetY <= 0.1 && Math.abs(playerBody.velocity.y) < 0.45;
+    const edgeMargin = CONFIG.PLAYER_RADIUS + 0.12;
+    const verticalSettled = Math.abs(playerBody.velocity.y) < 1.25;
+
+    const nearFloor = feetY <= 0.14 && verticalSettled;
 
     const nearObstacleTop = state.obstacles.some(obs => {
         const topY = obs.body.position.y + obs.h / 2;
-        if (Math.abs(feetY - topY) > 0.22 || Math.abs(playerBody.velocity.y) >= 0.45) {
+        if (Math.abs(feetY - topY) > 0.28 || !verticalSettled) {
             return false;
         }
 
         if (obs.shape === "cylinder") {
             const dx = playerBody.position.x - obs.x;
             const dz = playerBody.position.z - obs.z;
-            return Math.hypot(dx, dz) <= obs.r + 0.3;
+            return Math.hypot(dx, dz) <= obs.r + edgeMargin;
         }
 
-        const withinX = Math.abs(playerBody.position.x - obs.x) <= obs.w / 2 + 0.3;
-        const withinZ = Math.abs(playerBody.position.z - obs.z) <= obs.d / 2 + 0.3;
+        const withinX = Math.abs(playerBody.position.x - obs.x) <= obs.w / 2 + edgeMargin;
+        const withinZ = Math.abs(playerBody.position.z - obs.z) <= obs.d / 2 + edgeMargin;
         return withinX && withinZ;
     });
 
-    if (nearFloor || nearObstacleTop) {
+    if (hasPhysicsSupport || nearFloor || nearObstacleTop) {
         state.isGrounded = true;
-    } else if (playerBody.velocity.y < -0.8 || playerBody.velocity.y > 0.8) {
-        state.isGrounded = false;
+        coyoteTimer = COYOTE_TIME_MAX;
+    } else {
+        coyoteTimer = Math.max(0, coyoteTimer - delta);
+        if (coyoteTimer <= 0 || playerBody.velocity.y > 1.2) {
+            state.isGrounded = false;
+        }
     }
 }
 
@@ -254,8 +263,6 @@ export function updatePlayerMovement(delta) {
         return;
     }
 
-    // === [CAMBIO 1ª PERSONA / VR] ===
-    // Movimiento estilo FPS / VR: W/S adelante-atrás, A/D desplazamiento lateral (strafe)
     if (CONFIG.FIRST_PERSON) {
         const forward = getPlayerForward();
         const right = getPlayerRight();
@@ -279,29 +286,16 @@ export function updatePlayerMovement(delta) {
             playerBody.velocity.x = 0;
             playerBody.velocity.z = 0;
         }
-    } else {
-        /* [MODO ANTERIOR - 3ª PERSONA]
-        if (state.keys.KeyA) state.playerYaw += CONFIG.TURN_SPEED * delta;
-        if (state.keys.KeyD) state.playerYaw -= CONFIG.TURN_SPEED * delta;
-
-        const forward = getPlayerForward();
-
-        if (state.keys.KeyW) {
-            playerBody.velocity.x = forward.x * CONFIG.PLAYER_SPEED;
-            playerBody.velocity.z = forward.z * CONFIG.PLAYER_SPEED;
-        } else {
-            playerBody.velocity.x = 0;
-            playerBody.velocity.z = 0;
-        }
-        */
     }
-    // ================================
 
-    refreshGroundedState();
+    refreshGroundedState(delta);
 
-    if (state.keys.Space && state.isGrounded && Math.abs(playerBody.velocity.y) < 0.35) {
+    const canJump = (state.isGrounded || coyoteTimer > 0) && playerBody.velocity.y <= 1.25;
+    if (state.keys.Space && canJump) {
         playerBody.velocity.y = CONFIG.JUMP_FORCE;
         state.isGrounded = false;
+        coyoteTimer = 0;
+        playJumpSound();
     }
 }
 
@@ -349,11 +343,9 @@ export function updatePlayerTimersAndAnimation(delta) {
         return;
     }
 
-    // === [CAMBIO 1ª PERSONA / VR] ===
     const isMoving = CONFIG.FIRST_PERSON
         ? (state.keys.KeyW || state.keys.KeyS || state.keys.KeyA || state.keys.KeyD)
         : state.keys.KeyW;
-    // ================================
 
     if (isMoving) {
         state.idleTimer = 0;

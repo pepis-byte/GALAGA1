@@ -6,6 +6,7 @@ import * as CANNON from 'cannon-es';
 import { CONFIG, ASSETS, GROUP } from './config.js';
 import { state } from './state.js';
 import { playerBody } from './character.js';
+import { createPortalIdleSound } from './audio.js';
 
 export const scene = new THREE.Scene();
 export const camera = new THREE.PerspectiveCamera(
@@ -15,12 +16,9 @@ export const camera = new THREE.PerspectiveCamera(
     300
 );
 
-// === [CAMBIO 1ª PERSONA / VR] ===
-// Rig del jugador: en VR, Meta Quest 3 mueve 'camera' localmente y nosotros movemos 'playerRig'
 export const playerRig = new THREE.Group();
 playerRig.add(camera);
 scene.add(playerRig);
-// ================================
 
 export const renderer = new THREE.WebGLRenderer({ antialias: true });
 
@@ -28,15 +26,10 @@ const roomGroup = new THREE.Group();
 scene.add(roomGroup);
 
 let floorTexture = null;
+let skyboxTexture = null;
 const structureTextures = {};
 const materialsInRoom = [];
 
-// Vectores auxiliares para respaldo en 3ª persona:
-const desiredCameraPosition = new THREE.Vector3();
-const lookAtTarget = new THREE.Vector3();
-
-// === [CAMBIO 1ª PERSONA / VR] ===
-// Botón WebXR limpio (evita el enlace file:/// de VRButton.js que genera error de seguridad en Firefox/LiveServer)
 function createCleanVRButton() {
     const button = document.createElement("button");
     button.id = "VRButton";
@@ -105,7 +98,6 @@ function createCleanVRButton() {
 
     document.body.appendChild(button);
 }
-// ================================
 
 export function initWorld(container) {
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -115,10 +107,8 @@ export function initWorld(container) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
 
-    // === [CAMBIO 1ª PERSONA / VR] ===
     renderer.xr.enabled = true;
     createCleanVRButton();
-    // ================================
 
     container.appendChild(renderer.domElement);
 }
@@ -263,12 +253,16 @@ export async function loadHDR() {
         const hdrTexture = await loader.loadAsync(ASSETS.hdr);
         hdrTexture.mapping = THREE.EquirectangularReflectionMapping;
 
+        skyboxTexture = hdrTexture;
+        scene.background = skyboxTexture;
+        scene.backgroundBlurriness = 0.0;
+        scene.backgroundIntensity = 1.0;
+
         const pmremGenerator = new THREE.PMREMGenerator(renderer);
         pmremGenerator.compileEquirectangularShader();
         scene.environment = pmremGenerator.fromEquirectangular(hdrTexture).texture;
-        scene.environmentIntensity = 0.7;
+        scene.environmentIntensity = 0.85;
 
-        hdrTexture.dispose();
         pmremGenerator.dispose();
     } catch (error) {
         console.warn("No se pudo cargar el mapa HDR/EXR:", error);
@@ -276,6 +270,15 @@ export async function loadHDR() {
 }
 
 export function clearRoom(physicsWorld) {
+    if (state.exitZone?.idleSound) {
+        try {
+            if (state.exitZone.idleSound.isPlaying) {
+                state.exitZone.idleSound.stop();
+            }
+            state.exitZone.idleSound.disconnect();
+        } catch {}
+    }
+
     while (roomGroup.children.length > 0) {
         const child = roomGroup.children[0];
         roomGroup.remove(child);
@@ -314,29 +317,12 @@ function getStructureMaterial(kind, fallbackColor, w, h, d) {
     return material;
 }
 
-function createWall(x, y, z, w, h, d, color, physicsWorld) {
-    const material = getStructureMaterial("pillar", color, w, h, d);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-    mesh.position.set(x, y, z);
-    mesh.receiveShadow = true;
-    roomGroup.add(mesh);
-
-    const body = new CANNON.Body({
-        mass: 0,
-        position: new CANNON.Vec3(x, y, z),
-        collisionFilterGroup: GROUP.WALL,
-        collisionFilterMask: GROUP.PLAYER | GROUP.ENEMY
-    });
-    body.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)));
-    physicsWorld.addBody(body);
-    state.roomBodies.push(body);
-}
-
 function createStaticObstacle(data, physicsWorld) {
     const kind = data.kind || "crate";
     const isCylinder = data.shape === "cylinder";
     const group = new THREE.Group();
     group.position.set(data.x, data.y, data.z);
+    if (data.rotY) group.rotation.y = data.rotY;
 
     const span = isCylinder ? data.r * 2 : data.w;
     const depthSpan = isCylinder ? data.r * 2 : data.d;
@@ -370,33 +356,6 @@ function createStaticObstacle(data, physicsWorld) {
         group.add(ring);
     }
 
-    if (!isCylinder && kind === "catwalk" && data.h >= 1.2) {
-        const railMat = new THREE.MeshStandardMaterial({
-            color: 0xfacc15,
-            roughness: 0.4,
-            metalness: 0.6
-        });
-        materialsInRoom.push(railMat);
-
-        const railHeight = 0.9;
-        const railY = data.h / 2 + railHeight / 2;
-        const edgeZ = data.d / 2 - 0.1;
-
-        for (const side of [-1, 1]) {
-            const topBar = new THREE.Mesh(new THREE.BoxGeometry(data.w, 0.08, 0.08), railMat);
-            topBar.position.set(0, data.h / 2 + railHeight, side * edgeZ);
-            group.add(topBar);
-
-            const posts = Math.max(2, Math.floor(data.w / 3.5));
-            for (let i = 0; i <= posts; i++) {
-                const px = -data.w / 2 + (data.w / posts) * i;
-                const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, railHeight, 0.08), railMat);
-                post.position.set(px, railY, side * edgeZ);
-                group.add(post);
-            }
-        }
-    }
-
     if (!isCylinder && kind === "rack") {
         const ledMat = new THREE.MeshStandardMaterial({
             color: 0x38bdf8,
@@ -417,6 +376,7 @@ function createStaticObstacle(data, physicsWorld) {
         collisionFilterGroup: GROUP.OBSTACLE,
         collisionFilterMask: GROUP.PLAYER | GROUP.ENEMY
     });
+    if (data.rotY) body.quaternion.setFromEuler(0, data.rotY, 0);
 
     if (isCylinder) {
         body.addShape(new CANNON.Cylinder(data.r, data.r, data.h, 16));
@@ -520,13 +480,17 @@ function createExitPortal(exitData, startsUnlocked) {
     arch.position.y = exitData.radius * 0.85 + 0.2;
     group.add(arch);
 
+    // Sonido 3D envolvente que emana alrededor del portal
+    const idleSound = createPortalIdleSound(group);
+
     roomGroup.add(group);
     state.exitZone = {
         ...exitData,
         unlocked: startsUnlocked,
         ringMat,
         padMat,
-        arch
+        arch,
+        idleSound
     };
 }
 
@@ -536,8 +500,13 @@ export function buildLevelRoom(level, physicsWorld) {
     const { width, depth } = level.roomSize;
     const { colors } = level;
 
-    scene.background = new THREE.Color(colors.background);
-    scene.fog = new THREE.Fog(colors.fog, CONFIG.FOG_NEAR, CONFIG.FOG_FAR);
+    if (skyboxTexture) {
+        scene.background = skyboxTexture;
+        scene.fog = null;
+    } else {
+        scene.background = new THREE.Color(colors.background);
+        scene.fog = new THREE.Fog(colors.fog, CONFIG.FOG_NEAR, CONFIG.FOG_FAR);
+    }
 
     const hemiLight = new THREE.HemisphereLight(colors.hemiSky, colors.hemiGround, 0.9);
     roomGroup.add(hemiLight);
@@ -573,26 +542,6 @@ export function buildLevelRoom(level, physicsWorld) {
     floor.receiveShadow = true;
     roomGroup.add(floor);
 
-    // Techo y paredes comentados para entorno abierto:
-    /*
-    const ceilingMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 1 });
-    materialsInRoom.push(ceilingMat);
-
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), ceilingMat);
-    ceiling.rotation.x = Math.PI / 2;
-    ceiling.position.y = level.roomSize.height;
-    roomGroup.add(ceiling);
-
-    const thickness = 3;
-    const halfW = width / 2;
-    const halfD = depth / 2;
-
-    createWall(0, level.roomSize.height / 2, -halfD - thickness / 2, width + thickness * 2, level.roomSize.height, thickness, colors.wall, physicsWorld);
-    createWall(0, level.roomSize.height / 2, halfD + thickness / 2, width + thickness * 2, level.roomSize.height, thickness, colors.wall, physicsWorld);
-    createWall(-halfW - thickness / 2, level.roomSize.height / 2, 0, thickness, level.roomSize.height, depth, colors.wall, physicsWorld);
-    createWall(halfW + thickness / 2, level.roomSize.height / 2, 0, thickness, level.roomSize.height, depth, colors.wall, physicsWorld);
-    */
-
     for (const obs of level.obstacles) {
         createStaticObstacle(obs, physicsWorld);
     }
@@ -616,13 +565,18 @@ export function updateRoomProps(delta) {
 
     if (state.exitZone) {
         state.exitZone.arch.rotation.z += delta * 0.6;
+        // Asegura que el sonido 3D del portal arranque en cuanto el usuario desbloquee audio
+        if (state.exitZone.idleSound && !state.exitZone.idleSound.isPlaying) {
+            try {
+                state.exitZone.idleSound.play();
+            } catch {}
+        }
     }
 }
 
 export function updateCamera(level) {
     const feetY = playerBody.position.y - CONFIG.PLAYER_HALF_HEIGHT;
 
-    // === [CAMBIO 1ª PERSONA / VR] ===
     if (renderer.xr && renderer.xr.isPresenting) {
         playerRig.position.set(
             playerBody.position.x,
@@ -644,31 +598,4 @@ export function updateCamera(level) {
         camera.rotation.x = state.playerPitch;
         return;
     }
-    // ================================
-
-    /* [MODO ANTERIOR - 3ª PERSONA]
-    const forwardX = -Math.sin(state.playerYaw);
-    const forwardZ = -Math.cos(state.playerYaw);
-
-    desiredCameraPosition.set(
-        playerBody.position.x - forwardX * CONFIG.CAMERA_DISTANCE,
-        playerBody.position.y + CONFIG.CAMERA_HEIGHT,
-        playerBody.position.z - forwardZ * CONFIG.CAMERA_DISTANCE
-    );
-
-    const halfW = level.roomSize.width / 2 - 1.5;
-    const halfD = level.roomSize.depth / 2 - 1.5;
-    desiredCameraPosition.x = THREE.MathUtils.clamp(desiredCameraPosition.x, -halfW, halfW);
-    desiredCameraPosition.z = THREE.MathUtils.clamp(desiredCameraPosition.z, -halfD, halfD);
-    desiredCameraPosition.y = Math.min(desiredCameraPosition.y, level.roomSize.height - 1.5);
-
-    camera.position.lerp(desiredCameraPosition, 0.14);
-
-    lookAtTarget.set(
-        playerBody.position.x + forwardX * CONFIG.CAMERA_LOOK_AHEAD,
-        playerBody.position.y + 1.0,
-        playerBody.position.z + forwardZ * CONFIG.CAMERA_LOOK_AHEAD
-    );
-    camera.lookAt(lookAtTarget);
-    */
 }

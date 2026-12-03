@@ -1,11 +1,8 @@
 // js/config.js
 export const CONFIG = {
-    // === [CAMBIO 1ª PERSONA / VR] ===
-    // Cambia FIRST_PERSON a false si deseas regresar a la vista en 3ª persona
     FIRST_PERSON: true,
     EYE_HEIGHT: 1.65,
     MOUSE_SENSITIVITY: 0.0022,
-    // ================================
 
     PLAYER_RADIUS: 0.55,
     PLAYER_HALF_HEIGHT: 0.9,
@@ -15,12 +12,9 @@ export const CONFIG = {
     GRAVITY: -18,
     PHYSICS_STEP: 1 / 60,
 
-    // === [CAMBIO 1ª PERSONA / VR] ===
-    // En 1ª persona se usa cámara pegada a los ojos; estos valores quedan para 3ª persona:
     CAMERA_DISTANCE: 8.5,
     CAMERA_HEIGHT: 5.5,
     CAMERA_LOOK_AHEAD: 4.5,
-    // ================================
 
     FOG_NEAR: 18,
     FOG_FAR: 130,
@@ -75,6 +69,14 @@ export const ASSETS = {
         catwalk: "./assets/textures/catwalk.jpg",
         rack: "./assets/textures/rack.jpg",
         pillar: "./assets/textures/pillar.jpg"
+    },
+    sounds: {
+        ambient: "./assets/sonidos/ambiente1.mp3",
+        jump: "./assets/sonidos/jump.mp3",
+        rat1: "./assets/sonidos/rat1.mp3",
+        rat2: "./assets/sonidos/rat2.mp3",
+        portalIdle: "./assets/sonidos/portal_idle.mp3",
+        portalPass: "./assets/sonidos/portal_pase.mp3"
     }
 };
 

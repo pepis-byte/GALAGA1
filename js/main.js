@@ -37,37 +37,35 @@ import {
     createLevelPickups,
     updatePickups
 } from './entities.js';
+import {
+    loadGameAudio,
+    unlockAndStartAmbient,
+    playPortalPassSound
+} from './audio.js';
 
 const dom = {
-    container: document.getElementById("game-container") || document.body,
+    container: document.body,
     loading: document.getElementById("loading"),
-    loadingStatus: document.getElementById("loading-status") || document.getElementById("status"),
-    objectiveText: document.getElementById("objective-text"),
-    levelTitle: document.getElementById("level-title"),
-    levelObjective: document.getElementById("level-objective"),
-    statsLine: document.getElementById("stats-line"),
-    enemyCount: document.getElementById("enemy-count"),
-    gameTime: document.getElementById("game-time"),
-    healthFill: document.getElementById("health-fill"),
-    healthText: document.getElementById("health-text") || document.getElementById("health-label"),
-    messageOverlay: document.getElementById("message-overlay"),
-    messageTitle: document.getElementById("message-title"),
-    messageSubtitle: document.getElementById("message-subtitle"),
-    messageButton: document.getElementById("message-button"),
-    gameOverScreen: document.getElementById("game-over"),
-    victoryScreen: document.getElementById("victory-screen"),
-    victoryStats: document.getElementById("victory-stats"),
-    nextLevelButton: document.getElementById("next-level-btn"),
-    restartButton: document.getElementById("restart-btn") || document.getElementById("restart-button"),
-    playAgainButton: document.getElementById("play-again-btn") || document.getElementById("victory-restart-btn")
+    status: document.getElementById("status"),
+    levelTitle: document.getElementById("levelTitle"),
+    levelObjective: document.getElementById("levelObjective"),
+    gameTime: document.getElementById("gameTime"),
+    enemyCount: document.getElementById("enemyCount"),
+    healthFill: document.getElementById("healthFill"),
+    healthLabel: document.getElementById("healthLabel"),
+    gameOver: document.getElementById("gameOver"),
+    victoryScreen: document.getElementById("victoryScreen"),
+    victoryStats: document.getElementById("victoryStats"),
+    restartButton: document.getElementById("restartButton"),
+    playAgainButton: document.getElementById("playAgainButton")
 };
 
-const clock = new THREE.Clock();
+let lastFrameTime = performance.now();
 let transitioningLevel = false;
 
 function setStatus(text) {
-    if (dom.loadingStatus) {
-        dom.loadingStatus.textContent = text;
+    if (dom.status) {
+        dom.status.textContent = text;
     }
 }
 
@@ -96,10 +94,8 @@ function updateHealthBar() {
             dom.healthFill.style.backgroundColor = "#ef4444";
         }
     }
-    if (dom.healthText) {
-        dom.healthText.textContent = dom.healthText.id === "health-label"
-            ? `VIDA: ${Math.round(pct)} / ${CONFIG.MAX_HEALTH}%`
-            : `${Math.round(pct)}%`;
+    if (dom.healthLabel) {
+        dom.healthLabel.textContent = `VIDA: ${Math.round(pct)} / ${CONFIG.MAX_HEALTH}%`;
     }
 }
 
@@ -115,11 +111,6 @@ function changeHealth(amount) {
 
 function updateObjectiveHUD(level) {
     const remaining = state.switches.filter(sw => !sw.activated).length;
-    if (dom.objectiveText) {
-        dom.objectiveText.textContent = remaining > 0
-            ? `Objetivo: Activa los interruptores restantes (${remaining}) y ve a la salida.`
-            : `Objetivo: ¡Salida abierta! Ve al portal verde.`;
-    }
     if (dom.levelTitle) {
         dom.levelTitle.textContent = `NIVEL ${level.id}/${LEVELS.length} — ${level.name.split(": ")[1] || level.name}`;
     }
@@ -134,41 +125,16 @@ function updateStatsHUD() {
     const activeEnemies = state.enemies.filter(e => !e.repelled).length;
     const formatted = formatTime(state.gameElapsed);
 
-    if (dom.statsLine) {
-        dom.statsLine.textContent = `Tiempo: ${formatted} | Enemigos: ${activeEnemies}`;
+    if (dom.gameTime) {
+        dom.gameTime.textContent = formatted;
     }
     if (dom.enemyCount) {
         dom.enemyCount.textContent = String(activeEnemies);
     }
-    if (dom.gameTime) {
-        dom.gameTime.textContent = formatted;
-    }
 }
 
-function showOverlay(title, subtitle, buttonLabel) {
-    releasePointerIfLocked();
-
-    if (dom.messageOverlay) {
-        if (dom.messageTitle) dom.messageTitle.textContent = title;
-        if (dom.messageSubtitle) dom.messageSubtitle.textContent = subtitle;
-        if (dom.messageButton) dom.messageButton.textContent = buttonLabel;
-        dom.messageOverlay.style.display = "flex";
-        return;
-    }
-
-    if (state.victory && dom.victoryScreen) {
-        if (dom.victoryStats) {
-            dom.victoryStats.textContent = `${subtitle} | Vida restante: ${Math.round(state.health)}%`;
-        }
-        dom.victoryScreen.style.display = "flex";
-    } else if (!state.victory && dom.gameOverScreen) {
-        dom.gameOverScreen.style.display = "flex";
-    }
-}
-
-function hideOverlay() {
-    if (dom.messageOverlay) dom.messageOverlay.style.display = "none";
-    if (dom.gameOverScreen) dom.gameOverScreen.style.display = "none";
+function hideOverlays() {
+    if (dom.gameOver) dom.gameOver.style.display = "none";
     if (dom.victoryScreen) dom.victoryScreen.style.display = "none";
 }
 
@@ -176,17 +142,22 @@ function triggerDefeat() {
     if (state.gameOver) return;
     state.gameOver = true;
     state.victory = false;
+    releasePointerIfLocked();
     setStatus("Partida finalizada.");
     playAction("defeated", 0.12);
-    showOverlay("¡Has sido derrotado!", "Tu salud llegó a 0%. Inténtalo de nuevo.", "Reintentar nivel");
+    if (dom.gameOver) {
+        dom.gameOver.style.display = "flex";
+    }
 }
 
 function triggerVictory() {
     if (state.gameOver || transitioningLevel) return;
 
+    // Sonido al atravesar el portal desbloqueado
+    playPortalPassSound();
+
     const isLastLevel = state.levelIndex >= LEVELS.length - 1;
     if (!isLastLevel) {
-        // Avanza automáticamente al siguiente nivel (Nivel 1 -> Nivel 2 -> Nivel 3)
         transitioningLevel = true;
         const nextIndex = state.levelIndex + 1;
         setStatus(`¡Nivel ${state.levelIndex + 1} completado! Cargando Nivel ${nextIndex + 1}...`);
@@ -197,15 +168,17 @@ function triggerVictory() {
         return;
     }
 
-    // Último nivel completado:
     state.gameOver = true;
     state.victory = true;
+    releasePointerIfLocked();
     setStatus("¡Has escapado de todos los niveles!");
-    showOverlay(
-        "¡Juego completado!",
-        `Superaste todos los niveles en ${formatTime(state.gameElapsed)}.`,
-        "Jugar de nuevo"
-    );
+
+    if (dom.victoryStats) {
+        dom.victoryStats.textContent = `Tiempo total: ${formatTime(state.gameElapsed)} | Vida restante: ${Math.round(state.health)}%`;
+    }
+    if (dom.victoryScreen) {
+        dom.victoryScreen.style.display = "flex";
+    }
 }
 
 function checkLevelObjectives(level) {
@@ -251,7 +224,7 @@ function checkLevelObjectives(level) {
 
 function loadLevel(index) {
     const level = LEVELS[index];
-    hideOverlay();
+    hideOverlays();
     clearAllEntities();
     resetLevelState(index);
 
@@ -263,6 +236,7 @@ function loadLevel(index) {
     createLevelEnemies(level);
     createLevelPickups(level);
 
+    lastFrameTime = performance.now();
     updateHealthBar();
     updateObjectiveHUD(level);
     updateStatsHUD();
@@ -270,23 +244,13 @@ function loadLevel(index) {
     playAction("idle", 0.05);
 }
 
-function goToNextLevel() {
-    const nextIndex = state.levelIndex >= LEVELS.length - 1 ? 0 : state.levelIndex + 1;
-    loadLevel(nextIndex);
-}
-
 function bindEvents() {
     window.addEventListener("keydown", event => {
+        unlockAndStartAmbient();
         if (event.code in state.keys) {
             if (event.code === "Space") event.preventDefault();
             state.keys[event.code] = true;
         }
-
-        /* [MODO ANTERIOR - 3ª PERSONA]
-        if (!CONFIG.FIRST_PERSON && event.code === "KeyS" && !event.repeat && !state.gameOver) {
-            state.playerYaw += Math.PI;
-        }
-        */
     });
 
     window.addEventListener("keyup", event => {
@@ -295,8 +259,8 @@ function bindEvents() {
         }
     });
 
-    // === [CAMBIO 1ª PERSONA / VR] ===
     renderer.domElement.addEventListener("click", () => {
+        unlockAndStartAmbient();
         if (!CONFIG.FIRST_PERSON || state.gameOver) return;
         if (renderer.xr && renderer.xr.isPresenting) return;
         if (document.pointerLockElement !== renderer.domElement) {
@@ -315,9 +279,9 @@ function bindEvents() {
             Math.PI / 2.2
         );
     });
-    // ================================
 
     window.addEventListener("mousedown", event => {
+        unlockAndStartAmbient();
         if (event.target.tagName === "BUTTON") return;
         if (event.button === 0) {
             triggerAttack(1);
@@ -330,36 +294,19 @@ function bindEvents() {
         event.preventDefault();
     });
 
-    if (dom.messageButton) {
-        dom.messageButton.addEventListener("click", () => {
-            if (state.victory) {
-                goToNextLevel();
-            } else {
-                loadLevel(state.levelIndex);
-            }
+    if (dom.restartButton) {
+        dom.restartButton.addEventListener("click", () => {
+            unlockAndStartAmbient();
+            loadLevel(state.levelIndex);
         });
     }
 
-    if (dom.nextLevelButton) {
-        dom.nextLevelButton.addEventListener("click", goToNextLevel);
-    }
-    if (dom.restartButton) {
-        dom.restartButton.addEventListener("click", () => loadLevel(state.levelIndex));
-    }
     if (dom.playAgainButton) {
-        dom.playAgainButton.addEventListener("click", () => loadLevel(0));
+        dom.playAgainButton.addEventListener("click", () => {
+            unlockAndStartAmbient();
+            loadLevel(0);
+        });
     }
-
-    document.addEventListener("click", event => {
-        const btn = event.target.closest("button");
-        if (!btn || btn.id === "VRButton") return;
-
-        if (state.gameOver && state.victory) {
-            goToNextLevel();
-        } else if (state.gameOver && !state.victory) {
-            loadLevel(state.levelIndex);
-        }
-    });
 
     window.addEventListener("resize", () => {
         if (renderer.xr && renderer.xr.isPresenting) return;
@@ -369,12 +316,12 @@ function bindEvents() {
     });
 }
 
-function animate() {
-    // === [CAMBIO 1ª PERSONA / VR] ===
-    // /* [MODO ANTERIOR] requestAnimationFrame(animate); */
-    // ================================
+function animate(now) {
+    const currentTime = typeof now === "number" ? now : performance.now();
+    const rawDelta = (currentTime - lastFrameTime) / 1000;
+    lastFrameTime = currentTime;
+    const delta = Math.min(Math.max(rawDelta, 0.001), 0.05);
 
-    const delta = Math.min(clock.getDelta(), 0.05);
     const level = LEVELS[state.levelIndex];
 
     if (!state.gameOver) {
@@ -412,7 +359,7 @@ function animate() {
 }
 
 async function initializeGame() {
-    setStatus("Inicializando motor 3D y físicas...");
+    setStatus("Inicializando motor 3D, físicas y audio...");
     initWorld(dom.container);
     initPlayerPhysics();
     bindEvents();
@@ -422,7 +369,8 @@ async function initializeGame() {
         loadStructureTextures(),
         loadHDR(),
         loadCharacterAndAnimations(setStatus),
-        loadEnemyAssets()
+        loadEnemyAssets(),
+        loadGameAudio()
     ]);
 
     updateHealthBar();
@@ -431,10 +379,8 @@ async function initializeGame() {
     }
     loadLevel(0);
 
-    // === [CAMBIO 1ª PERSONA / VR] ===
+    lastFrameTime = performance.now();
     renderer.setAnimationLoop(animate);
-    // /* [MODO ANTERIOR] animate(); */
-    // ================================
 }
 
 initializeGame();
