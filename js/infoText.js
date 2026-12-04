@@ -8,7 +8,8 @@ export const INFO_BLOCK_CONTENT = {
         "CUERDA FLOJA: Pulsa muy rápido [E] o [Y / B] para no caer.",
         "OBJETIVO: Recoge todas las llaves y entra al portal verde.",
         "",
-        "CRÉDITOS:",
-        "Desarrollado por David — Proyecto 3D WebXR."
+        " PROYECYO INTEGRADOR 3D WebXR - GRAFICACIÓN ",
+        "Integrantes del equipo: — Medina Moreno David 24200095",
+        "                      — Lizbeidy Martinez Vargas 24200094"
     ]
 };
