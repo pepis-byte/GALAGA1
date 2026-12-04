@@ -7,9 +7,26 @@ export const state = {
     victory: false,
 
     playerYaw: 0,
-    // === [CAMBIO 1ª PERSONA / VR] ===
-    playerPitch: 0, // Ángulo vertical (mirar arriba/abajo) en 1ª persona
-    // ================================
+    playerPitch: 0,
+    playerRoll: 0,
+
+    // Entradas analógicas y botones procedentes de los mandos WebXR (Meta Quest 3)
+    vrMoveX: 0,
+    vrMoveY: 0,
+    vrJumpPressed: false,
+    vrBalancePressed: false,
+
+    // Estado de equilibrio en cuerda floja
+    onTightrope: false,
+    ropeBalance: 0,
+    ropeDriftDir: 1,
+    ropeBalancePrevHeld: false,
+
+    // Bloque "?" de información en Nivel 1
+    infoBlock: null,
+    infoPanelOpen: false,
+    safeZones: [],
+
     isGrounded: false,
     idleTimer: 0,
     currentActionName: "",
@@ -34,6 +51,7 @@ export const state = {
         KeyA: false,
         KeyS: false,
         KeyD: false,
+        KeyE: false,
         Space: false
     }
 };
@@ -46,9 +64,23 @@ export function resetLevelState(levelIndex) {
     state.victory = false;
 
     state.playerYaw = 0;
-    // === [CAMBIO 1ª PERSONA / VR] ===
     state.playerPitch = 0;
-    // ================================
+    state.playerRoll = 0;
+
+    state.vrMoveX = 0;
+    state.vrMoveY = 0;
+    state.vrJumpPressed = false;
+    state.vrBalancePressed = false;
+
+    state.onTightrope = false;
+    state.ropeBalance = 0;
+    state.ropeDriftDir = Math.random() < 0.5 ? 1 : -1;
+    state.ropeBalancePrevHeld = false;
+
+    state.infoBlock = null;
+    state.infoPanelOpen = false;
+    state.safeZones = [];
+
     state.isGrounded = false;
     state.idleTimer = 0;
     state.currentActionName = "";
@@ -72,5 +104,6 @@ export function resetLevelState(levelIndex) {
     state.keys.KeyA = false;
     state.keys.KeyS = false;
     state.keys.KeyD = false;
+    state.keys.KeyE = false;
     state.keys.Space = false;
-}   
+}

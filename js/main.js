@@ -11,6 +11,9 @@ import {
     loadGroundTexture,
     loadStructureTextures,
     loadHDR,
+    loadPortalAssets,
+    loadKeyAssets,
+    loadTorchAssets,
     buildLevelRoom,
     updateRoomProps,
     updateCamera
@@ -62,6 +65,30 @@ const dom = {
 
 let lastFrameTime = performance.now();
 let transitioningLevel = false;
+let balanceBanner = null;
+
+function createBalanceBanner() {
+    const div = document.createElement("div");
+    div.style.cssText = `
+        position: fixed;
+        top: 22%;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 10px 18px;
+        border-radius: 8px;
+        background: rgba(15, 23, 42, 0.88);
+        border: 1px solid #f59e0b;
+        color: #fef3c7;
+        font: bold 14px sans-serif;
+        letter-spacing: 0.4px;
+        pointer-events: none;
+        display: none;
+        z-index: 9000;
+    `;
+    div.textContent = "¡CUERDA FLOJA! Pulsa repetidamente [E] o [Y / B] para no caer";
+    document.body.appendChild(div);
+    balanceBanner = div;
+}
 
 function setStatus(text) {
     if (dom.status) {
@@ -131,6 +158,50 @@ function updateStatsHUD() {
     if (dom.enemyCount) {
         dom.enemyCount.textContent = String(activeEnemies);
     }
+    if (balanceBanner) {
+        if (state.onTightrope && !state.gameOver) {
+            balanceBanner.style.display = "block";
+            const pct = Math.min(100, Math.round(Math.abs(state.ropeBalance) * 100));
+            balanceBanner.style.borderColor = pct > 65 ? "#ef4444" : (pct > 30 ? "#f59e0b" : "#22c55e");
+            balanceBanner.textContent = `¡RESBALÓN ${pct}%! Pulsa repetidamente [E] o [Y / B] para equilibrarte`;
+        } else {
+            balanceBanner.style.display = "none";
+        }
+    }
+}
+
+function updateXRControllers() {
+    state.vrMoveX = 0;
+    state.vrMoveY = 0;
+    state.vrJumpPressed = false;
+    state.vrBalancePressed = false;
+
+    if (!renderer.xr || !renderer.xr.isPresenting) return;
+    const session = renderer.xr.getSession();
+    if (!session) return;
+
+    for (const source of session.inputSources) {
+        const gp = source.gamepad;
+        if (!gp) continue;
+
+        if (source.handedness === "left") {
+            const xAxis = gp.axes[2] ?? gp.axes[0] ?? 0;
+            const yAxis = gp.axes[3] ?? gp.axes[1] ?? 0;
+            state.vrMoveX = Math.abs(xAxis) > 0.12 ? xAxis : 0;
+            state.vrMoveY = Math.abs(yAxis) > 0.12 ? -yAxis : 0;
+
+            if (gp.buttons[0]?.pressed) triggerAttack(1);
+            if (gp.buttons[5]?.pressed || gp.buttons[1]?.pressed) {
+                state.vrBalancePressed = true;
+            }
+        } else if (source.handedness === "right") {
+            if (gp.buttons[0]?.pressed) triggerAttack(2);
+            if (gp.buttons[4]?.pressed) state.vrJumpPressed = true;
+            if (gp.buttons[5]?.pressed || gp.buttons[1]?.pressed) {
+                state.vrBalancePressed = true;
+            }
+        }
+    }
 }
 
 function hideOverlays() {
@@ -153,7 +224,6 @@ function triggerDefeat() {
 function triggerVictory() {
     if (state.gameOver || transitioningLevel) return;
 
-    // Sonido al atravesar el portal desbloqueado
     playPortalPassSound();
 
     const isLastLevel = state.levelIndex >= LEVELS.length - 1;
@@ -193,8 +263,12 @@ function checkLevelObjectives(level) {
         const dy = Math.abs(feetY - sw.y);
         if (dist <= 2.2 && dy <= 2.2) {
             sw.activated = true;
-            sw.material.color.setHex(0x22c55e);
-            sw.material.emissive.setHex(0x16a34a);
+            sw.material.emissive.setHex(0x22c55e);
+            sw.material.emissiveIntensity = 0.25;
+            if (sw.light) {
+                sw.light.color.setHex(0x22c55e);
+                sw.light.intensity = 1.1;
+            }
             anySwitchChanged = true;
         }
     }
@@ -202,10 +276,14 @@ function checkLevelObjectives(level) {
     if (anySwitchChanged) {
         const allActivated = state.switches.every(sw => sw.activated);
         if (allActivated && state.exitZone) {
-            state.exitZone.unlocked = true;
-            state.exitZone.ringMat.color.setHex(0x22c55e);
-            state.exitZone.ringMat.emissive.setHex(0x16a34a);
-            state.exitZone.padMat.color.setHex(0x14532d);
+            if (typeof state.exitZone.unlock === "function") {
+                state.exitZone.unlock();
+            } else {
+                state.exitZone.unlocked = true;
+                state.exitZone.ringMat.color.setHex(0x22c55e);
+                state.exitZone.ringMat.emissive.setHex(0x16a34a);
+                state.exitZone.padMat.color.setHex(0x14532d);
+            }
         }
         updateObjectiveHUD(level);
     }
@@ -249,6 +327,7 @@ function bindEvents() {
         unlockAndStartAmbient();
         if (event.code in state.keys) {
             if (event.code === "Space") event.preventDefault();
+            if (event.code === "KeyE" && event.repeat) return;
             state.keys[event.code] = true;
         }
     });
@@ -328,6 +407,7 @@ function animate(now) {
         state.gameElapsed += delta;
     }
 
+    updateXRControllers();
     updatePlayerMovement(delta);
     updateEnemyAI(delta, level);
 
@@ -361,6 +441,7 @@ function animate(now) {
 async function initializeGame() {
     setStatus("Inicializando motor 3D, físicas y audio...");
     initWorld(dom.container);
+    createBalanceBanner();
     initPlayerPhysics();
     bindEvents();
 
@@ -368,6 +449,9 @@ async function initializeGame() {
         loadGroundTexture(),
         loadStructureTextures(),
         loadHDR(),
+        loadPortalAssets(),
+        loadKeyAssets(),
+        loadTorchAssets(),
         loadCharacterAndAnimations(setStatus),
         loadEnemyAssets(),
         loadGameAudio()

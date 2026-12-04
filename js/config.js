@@ -32,6 +32,10 @@ export const CONFIG = {
     DAMAGE_PERCENT: 3,
     DAMAGE_INTERVAL: 1,
 
+    // Configuración específica del Enemigo Tipo 1 (Araña / rat3)
+    SPIDER_MAX_HITS: 3,
+    SPIDER_ATTACK_DAMAGE: 30,
+
     PICKUP_RADIUS: 1.9,
     HEAL_PERCENT: 2,
     HEAL_INTERVAL: 1,
@@ -56,11 +60,44 @@ export const ASSETS = {
         attack2: "./assets/character/2/attack_2.fbx",
         defeated: "./assets/character/2/defeated.fbx"
     },
+    enemySpider: {
+        walk: "./assets/enemy/rat3/SPIDER_WALK_FAST.fbx",
+        attack: "./assets/enemy/rat3/SPIDER_ATTACK.fbx",
+        death: "./assets/enemy/rat3/SPIDER_DEATH.fbx"
+    },
     enemyRat: {
         model: "./assets/enemy/rat/RAT.fbx",
         colorMap: "./assets/enemy/rat/Rat_COL.png",
         normalMap: "./assets/enemy/rat/Rat_NRM.png",
         roughnessMap: "./assets/enemy/rat/Rat_roughness.png"
+    },
+    walls: {
+        wall1: "./assets/objects/WALL1.fbx",
+        wall2: "./assets/objects/WALL2.fbx"
+    },
+    portal: {
+        model: "./assets/objects/Portal.fbx",
+        aoMap: "./assets/textures/portal/internal_ground_ao_texture.jpeg",
+        stoneBase: "./assets/textures/portal/MagicStone_base.png",
+        stoneEmis: "./assets/textures/portal/MagicStone_emis.png",
+        stoneNorm: "./assets/textures/portal/MagicStone_norm.png",
+        stoneMossBase: "./assets/textures/portal/MagicStoneMoss_base.png",
+        surfaceBase: "./assets/textures/portal/PortalSurface_base.png",
+        surfaceEmis: "./assets/textures/portal/PortalSurface_emis.png",
+        surfaceNorm: "./assets/textures/portal/PortalSurface_norm.png"
+    },
+    avocado: {
+        model: "./assets/objects/avocado.fbx",
+        colorMap: "./assets/textures/avocado/food_avocado_01_diff_2k.jpg",
+        roughnessMap: "./assets/textures/avocado/food_avocado_01_rough_2k.jpg",
+        normalMap: "./assets/textures/avocado/food_avocado_01_nor_gl_2k.exr"
+    },
+    torch: {
+        model: "./assets/objects/antorcha.fbx",
+        colorMap: "./assets/objects/textures/antorcha/torchstickColor.png",
+        emissiveMap: "./assets/objects/textures/antorcha/torchstickemmision.png",
+        normalMap: "./assets/objects/textures/antorcha/torchstickNormal.png",
+        roughnessMap: "./assets/objects/textures/antorcha/torchstickRoughness.png"
     },
     groundTexture: "./assets/environment/ground.jpg",
     hdr: "./assets/environment/environment.hdr",
@@ -73,10 +110,20 @@ export const ASSETS = {
     sounds: {
         ambient: "./assets/sonidos/ambiente1.mp3",
         jump: "./assets/sonidos/jump.mp3",
+        hit: "./assets/sonidos/hit.mp3",
         rat1: "./assets/sonidos/rat1.mp3",
         rat2: "./assets/sonidos/rat2.mp3",
+        rat3: "./assets/sonidos/rat3.mp3",
         portalIdle: "./assets/sonidos/portal_idle.mp3",
         portalPass: "./assets/sonidos/portal_pase.mp3"
+    },
+    key: {
+        model: "./assets/objects/llave.fbx",
+        baseColor: "./assets/objects/textures/llave/untitled_DefaultMaterial_BaseColor.png",
+        heightMap: "./assets/objects/textures/llave/untitled_DefaultMaterial_Height.png",
+        metallicMap: "./assets/objects/textures/llave/untitled_DefaultMaterial_Metallic.png",
+        normalMap: "./assets/objects/textures/llave/untitled_DefaultMaterial_Normal.png",
+        roughnessMap: "./assets/objects/textures/llave/untitled_DefaultMaterial_Roughness.png"
     }
 };
 

@@ -1,3 +1,4 @@
+// js/entities.js
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
@@ -8,10 +9,12 @@ import { state } from './state.js';
 import { scene } from './world.js';
 import { physicsWorld } from './physics.js';
 import { playerBody, getPlayerForward } from './character.js';
-import { createEnemySound } from './audio.js';
+import { createEnemySound, playHitSound } from './audio.js';
 
-let catBaseModel = null;
-let catBaseClip = null;
+let spiderBaseModel = null;
+let spiderWalkClip = null;
+let spiderAttackClip = null;
+let spiderDeathClip = null;
 
 let ratBaseModel = null;
 let ratBaseClip = null;
@@ -20,28 +23,13 @@ let pickupBaseModel = null;
 let pickupBaseClip = null;
 let pickupLoadPromise = null;
 
-const CAT_YAW_OFFSET = 0;
+const SPIDER_YAW_OFFSET = 0;
 const RAT_YAW_OFFSET = 0;
 
-const CAT_ASSET_PATHS = {
-    model: 'assets/enemy/rat2/source/macdonald cat.fbx',
-    colorMap: 'assets/enemy/rat2/textures/psx_texture_processed(7).png',
-    aoMap: 'assets/enemy/rat2/textures/internal_ground_ao_texture.jpeg'
-};
-
-const RAT_ASSET_PATHS = {
-    model: ASSETS.enemyRat?.model || 'assets/enemy/rat/source/RAT.fbx',
-    colorMap: ASSETS.enemyRat?.colorMap || '',
-    normalMap: ASSETS.enemyRat?.normalMap || '',
-    roughnessMap: ASSETS.enemyRat?.roughnessMap || ''
-};
-
-const PICKUP_ASSET_PATHS = {
-    model: ASSETS.healthPickupModel || 'assets/objects/avocado.fbx',
-    colorMap: 'assets/objects/textures/food_avocado_01_diff_2k.jpg',
-    roughnessMap: 'assets/objects/textures/food_avocado_01_rough_2k.jpg',
-    normalMap: 'assets/objects/textures/food_avocado_01_nor_gl_2k.exr'
-};
+function isInsideSafeZone(x, z, extraMargin = 0) {
+    if (!Array.isArray(state.safeZones) || state.safeZones.length === 0) return false;
+    return state.safeZones.some(zone => Math.hypot(x - zone.x, z - zone.z) < zone.radius + extraMargin);
+}
 
 function normalizeFBXModel(fbx, targetSize, alignFeetToZero = true) {
     fbx.updateMatrixWorld(true);
@@ -67,58 +55,52 @@ export async function loadEnemyAssets() {
     const fbxLoader = new FBXLoader();
     const texLoader = new THREE.TextureLoader();
 
-    const loadCatPromise = (async () => {
+    const loadSpiderPromise = (async () => {
+        const spiderCfg = ASSETS.enemySpider;
+        if (!spiderCfg?.walk) return;
+
         try {
-            const [fbx, colTex, aoTex] = await Promise.all([
-                fbxLoader.loadAsync(CAT_ASSET_PATHS.model),
-                texLoader.loadAsync(CAT_ASSET_PATHS.colorMap).catch(() => null),
-                texLoader.loadAsync(CAT_ASSET_PATHS.aoMap).catch(() => null)
+            const [walkFbx, attackFbx, deathFbx] = await Promise.all([
+                fbxLoader.loadAsync(spiderCfg.walk),
+                spiderCfg.attack ? fbxLoader.loadAsync(spiderCfg.attack).catch(() => null) : null,
+                spiderCfg.death ? fbxLoader.loadAsync(spiderCfg.death).catch(() => null) : null
             ]);
 
-            if (colTex) colTex.colorSpace = THREE.SRGBColorSpace;
+            normalizeFBXModel(walkFbx, 1.75, true);
 
-            const catMat = new THREE.MeshStandardMaterial({
-                map: colTex || null,
-                aoMap: aoTex || null,
-                aoMapIntensity: aoTex ? 0.85 : 0,
-                roughness: 0.75,
-                metalness: 0.05
-            });
-
-            normalizeFBXModel(fbx, 1.65, true);
-
-            fbx.traverse(child => {
+            walkFbx.traverse(child => {
                 if (child.isMesh) {
-                    if (aoTex && child.geometry?.attributes?.uv && !child.geometry.attributes.uv1) {
-                        child.geometry.setAttribute('uv1', child.geometry.attributes.uv);
-                    }
-                    if (colTex || aoTex) {
-                        child.material = catMat;
-                    }
                     child.castShadow = true;
                     child.receiveShadow = true;
                     child.frustumCulled = false;
                 }
             });
 
-            catBaseModel = fbx;
-            if (fbx.animations && fbx.animations.length > 0) {
-                catBaseClip = fbx.animations[0];
+            spiderBaseModel = walkFbx;
+            if (walkFbx.animations?.length > 0) {
+                spiderWalkClip = walkFbx.animations[0];
+            }
+            if (attackFbx?.animations?.length > 0) {
+                spiderAttackClip = attackFbx.animations[0];
+            }
+            if (deathFbx?.animations?.length > 0) {
+                spiderDeathClip = deathFbx.animations[0];
             }
         } catch (error) {
-            console.warn('No se pudo cargar macdonald cat.fbx, usará respaldo:', error);
-            catBaseModel = null;
+            console.warn('No se pudo cargar SPIDER_WALK_FAST.fbx, usará respaldo:', error);
+            spiderBaseModel = null;
         }
     })();
 
     const loadRatPromise = (async () => {
-        if (!RAT_ASSET_PATHS.model) return;
+        const ratCfg = ASSETS.enemyRat;
+        if (!ratCfg?.model) return;
         try {
             const [fbx, colTex, nrmTex, roughTex] = await Promise.all([
-                fbxLoader.loadAsync(RAT_ASSET_PATHS.model),
-                RAT_ASSET_PATHS.colorMap ? texLoader.loadAsync(RAT_ASSET_PATHS.colorMap).catch(() => null) : null,
-                RAT_ASSET_PATHS.normalMap ? texLoader.loadAsync(RAT_ASSET_PATHS.normalMap).catch(() => null) : null,
-                RAT_ASSET_PATHS.roughnessMap ? texLoader.loadAsync(RAT_ASSET_PATHS.roughnessMap).catch(() => null) : null
+                fbxLoader.loadAsync(ratCfg.model),
+                ratCfg.colorMap ? texLoader.loadAsync(ratCfg.colorMap).catch(() => null) : null,
+                ratCfg.normalMap ? texLoader.loadAsync(ratCfg.normalMap).catch(() => null) : null,
+                ratCfg.roughnessMap ? texLoader.loadAsync(ratCfg.roughnessMap).catch(() => null) : null
             ]);
 
             if (colTex) colTex.colorSpace = THREE.SRGBColorSpace;
@@ -145,58 +127,93 @@ export async function loadEnemyAssets() {
             });
 
             ratBaseModel = fbx;
-            if (fbx.animations && fbx.animations.length > 0) {
+            if (fbx.animations?.length > 0) {
                 ratBaseClip = fbx.animations[0];
             }
         } catch (error) {
-            console.warn('No se pudo cargar RAT.fbx, usará esfera azul de respaldo:', error);
+            console.warn('No se pudo cargar RAT.fbx, usará respaldo:', error);
             ratBaseModel = null;
         }
     })();
 
-    await Promise.all([loadCatPromise, loadRatPromise]);
+    await Promise.all([loadSpiderPromise, loadRatPromise]);
 }
 
 export function loadPickupAssets() {
     if (pickupLoadPromise) return pickupLoadPromise;
 
-    const fbxLoader = new FBXLoader();
+    const cfg = ASSETS.avocado;
+    if (!cfg?.model) return Promise.resolve();
+
+    const transparentPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+    const manager = new THREE.LoadingManager();
+    manager.setURLModifier((url) => {
+        if (url.startsWith('file://') || /^[a-zA-Z]:[\\/]/.test(url)) {
+            return transparentPixel;
+        }
+        return url;
+    });
+
+    const fbxLoader = new FBXLoader(manager);
     const texLoader = new THREE.TextureLoader();
     const exrLoader = new EXRLoader();
+
+    const loadWithFallback = async (loader, relPath, isColor = false) => {
+        if (!relPath) return null;
+        const fileName = relPath.split('/').pop();
+        const candidates = [
+            relPath,
+            `./assets/objects/textures/avocado/${fileName}`,
+            `./assets/objects/textures/${fileName}`,
+            `./assets/textures/avocado/textures/${fileName}`
+        ];
+
+        for (const candidate of candidates) {
+            try {
+                const fullUrl = new URL(candidate, window.location.href).href;
+                const tex = await loader.loadAsync(fullUrl);
+                if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+                tex.needsUpdate = true;
+                return tex;
+            } catch {}
+        }
+        return null;
+    };
 
     pickupLoadPromise = (async () => {
         try {
             const [fbx, diffTex, roughTex, normalTex] = await Promise.all([
-                fbxLoader.loadAsync(PICKUP_ASSET_PATHS.model),
-                texLoader.loadAsync(PICKUP_ASSET_PATHS.colorMap).catch(() => null),
-                texLoader.loadAsync(PICKUP_ASSET_PATHS.roughnessMap).catch(() => null),
-                exrLoader.loadAsync(PICKUP_ASSET_PATHS.normalMap).catch(() => null)
+                fbxLoader.loadAsync(new URL(cfg.model, window.location.href).href),
+                loadWithFallback(texLoader, cfg.colorMap, true),
+                loadWithFallback(texLoader, cfg.roughnessMap, false),
+                loadWithFallback(exrLoader, cfg.normalMap, false)
             ]);
 
-            if (diffTex) {
-                diffTex.colorSpace = THREE.SRGBColorSpace;
-            }
-
             const avocadoMat = new THREE.MeshStandardMaterial({
+                color: 0xffffff,
                 map: diffTex || null,
                 roughnessMap: roughTex || null,
                 normalMap: normalTex || null,
                 normalScale: new THREE.Vector2(1, 1),
                 roughness: roughTex ? 1.0 : 0.65,
-                metalness: 0.0
+                metalness: 0.0,
+                vertexColors: false
             });
 
             normalizeFBXModel(fbx, 1.05, false);
 
             fbx.traverse(child => {
-                if (child.isMesh) {
-                    if (diffTex || roughTex || normalTex) {
-                        child.material = avocadoMat;
-                    }
-                    child.castShadow = true;
-                    child.receiveShadow = true;
-                    child.frustumCulled = false;
+                if (!child.isMesh) return;
+                if (child.geometry?.attributes?.color) {
+                    child.geometry.deleteAttribute('color');
                 }
+                child.material = Array.isArray(child.material)
+                    ? child.material.map(() => avocadoMat)
+                    : avocadoMat;
+                child.castShadow = true;
+                child.receiveShadow = true;
+                child.frustumCulled = false;
             });
 
             pickupBaseModel = fbx;
@@ -230,7 +247,6 @@ export function loadPickupAssets() {
 
     return pickupLoadPromise;
 }
-
 loadPickupAssets();
 
 function disposeEnemySound(enemy) {
@@ -262,11 +278,12 @@ export function clearAllEntities() {
 function createEnemyVisual(type) {
     const group = new THREE.Group();
     let mixer = null;
+    const actions = {};
 
-    const baseModel = type === 1 ? catBaseModel : ratBaseModel;
-    const baseClip = type === 1 ? catBaseClip : ratBaseClip;
-    const yawOffset = type === 1 ? CAT_YAW_OFFSET : RAT_YAW_OFFSET;
-    const ringColor = type === 1 ? 0xe74747 : 0x4e83ed;
+    const isSpider = type === 1;
+    const baseModel = isSpider ? spiderBaseModel : ratBaseModel;
+    const yawOffset = isSpider ? SPIDER_YAW_OFFSET : RAT_YAW_OFFSET;
+    const ringColor = isSpider ? 0xe74747 : 0x4e83ed;
 
     if (baseModel) {
         const modelClone = SkeletonUtils.clone(baseModel);
@@ -285,16 +302,45 @@ function createEnemyVisual(type) {
         indicator.position.y = 0.03;
         group.add(indicator);
 
-        if (baseClip) {
-            mixer = new THREE.AnimationMixer(modelClone);
-            const action = mixer.clipAction(baseClip);
-            action.setLoop(THREE.LoopRepeat, Infinity);
-            action.time = Math.random() * baseClip.duration;
-            action.play();
+        mixer = new THREE.AnimationMixer(modelClone);
+
+        if (isSpider) {
+            if (spiderWalkClip) {
+                const walkAct = mixer.clipAction(spiderWalkClip);
+                walkAct.setLoop(THREE.LoopRepeat, Infinity);
+                walkAct.time = Math.random() * spiderWalkClip.duration;
+                walkAct.play();
+                actions.walk = walkAct;
+            }
+            if (spiderAttackClip) {
+                const atkAct = mixer.clipAction(spiderAttackClip);
+                atkAct.setLoop(THREE.LoopOnce, 1);
+                atkAct.clampWhenFinished = true;
+                actions.attack = atkAct;
+            }
+            if (spiderDeathClip) {
+                const deathAct = mixer.clipAction(spiderDeathClip);
+                deathAct.setLoop(THREE.LoopOnce, 1);
+                deathAct.clampWhenFinished = true;
+                actions.death = deathAct;
+            }
+        } else if (ratBaseClip) {
+            const walkAct = mixer.clipAction(ratBaseClip);
+            walkAct.setLoop(THREE.LoopRepeat, Infinity);
+            walkAct.time = Math.random() * ratBaseClip.duration;
+            walkAct.play();
+            actions.walk = walkAct;
         }
 
         scene.add(group);
-        return { group, mixer, isCustomModel: true, yawOffset };
+        return {
+            group,
+            mixer,
+            actions,
+            currentAction: actions.walk ? 'walk' : null,
+            isCustomModel: true,
+            yawOffset
+        };
     }
 
     const core = new THREE.Mesh(
@@ -324,7 +370,29 @@ function createEnemyVisual(type) {
     }
 
     scene.add(group);
-    return { group, mixer: null, isCustomModel: false, yawOffset: 0 };
+    return {
+        group,
+        mixer: null,
+        actions: {},
+        currentAction: null,
+        isCustomModel: false,
+        yawOffset: 0
+    };
+}
+
+function playEnemyAction(enemy, actionName, fadeTime = 0.12) {
+    const nextAction = enemy.actions?.[actionName];
+    if (!nextAction) return;
+    if (enemy.currentAction === actionName && nextAction.isRunning()) return;
+
+    const prevAction = enemy.actions?.[enemy.currentAction];
+    nextAction.reset();
+    nextAction.play();
+
+    if (prevAction && prevAction !== nextAction) {
+        prevAction.crossFadeTo(nextAction, fadeTime, true);
+    }
+    enemy.currentAction = actionName;
 }
 
 export function createEnemy(type, x, z) {
@@ -351,20 +419,29 @@ export function createEnemy(type, x, z) {
     body.angularFactor.set(0, 0, 0);
     physicsWorld.addBody(body);
 
+    const isSpider = type === 1;
+    const maxHp = isSpider ? (CONFIG.SPIDER_MAX_HITS || 3) : 1;
+
     const enemy = {
         type,
+        isSpider,
+        hp: maxHp,
+        maxHp,
         mesh: visual.group,
         mixer: visual.mixer,
+        actions: visual.actions,
+        currentAction: visual.currentAction,
         isCustomModel: visual.isCustomModel,
         yawOffset: visual.yawOffset,
         sound,
-        // Desfase inicial aleatorio entre 0 y 5s para que no suenen todos al unísono
         soundTimer: Math.random() * 5.0,
         body,
         sensorBody: null,
         touchingPlayer: false,
         inAttackArea: false,
         damageCooldown: 0,
+        isAttacking: false,
+        attackTimer: 0,
         repelled: false,
         repelTimer: 0,
         lastAttackId: -1
@@ -396,7 +473,7 @@ function getEnemySpawnPosition(level) {
     let x = 0;
     let z = 0;
 
-    for (let attempt = 0; attempt < 25; attempt++) {
+    for (let attempt = 0; attempt < 30; attempt++) {
         const angle = Math.random() * Math.PI * 2;
         const distance =
             CONFIG.ENEMY_DISTANCE_MIN +
@@ -406,6 +483,7 @@ function getEnemySpawnPosition(level) {
         z = THREE.MathUtils.clamp(playerBody.position.z + Math.sin(angle) * distance, -halfD, halfD);
 
         const farFromPlayer = Math.hypot(x - playerBody.position.x, z - playerBody.position.z) > 10;
+        const outsideSafeZone = !isInsideSafeZone(x, z, 2.5);
         const notInsideObstacle = !state.obstacles.some(obs => {
             if (obs.shape === 'cylinder') {
                 return Math.hypot(x - obs.x, z - obs.z) < obs.r + 1.5;
@@ -413,7 +491,7 @@ function getEnemySpawnPosition(level) {
             return Math.abs(x - obs.x) < obs.w / 2 + 1.5 && Math.abs(z - obs.z) < obs.d / 2 + 1.5;
         });
 
-        if (farFromPlayer && notInsideObstacle) break;
+        if (farFromPlayer && outsideSafeZone && notInsideObstacle) break;
     }
 
     return { x, z };
@@ -439,24 +517,42 @@ export function updateEnemyAI(delta, level) {
     );
     const enemySpeed = level.enemyConfig.baseSpeed + speedIncrease;
     const animSpeedFactor = enemySpeed / Math.max(1, level.enemyConfig.baseSpeed);
+    const playerInSafeZone = isInsideSafeZone(playerBody.position.x, playerBody.position.z, 0);
 
     for (const enemy of state.enemies) {
         if (enemy.mixer) {
-            enemy.mixer.update(delta * animSpeedFactor);
+            const factor = (enemy.repelled || enemy.isAttacking) ? 1.0 : animSpeedFactor;
+            enemy.mixer.update(delta * factor);
         }
 
         if (enemy.repelled) continue;
+
+        // Barrera de exclusión: impide que los enemigos entren al área segura del bloque "?"
+        let blockedBySafeZone = false;
+        for (const zone of state.safeZones) {
+            const zdx = enemy.body.position.x - zone.x;
+            const zdz = enemy.body.position.z - zone.z;
+            const zdist = Math.hypot(zdx, zdz) || 0.01;
+            if (zdist < zone.radius) {
+                enemy.body.position.x = zone.x + (zdx / zdist) * (zone.radius + 0.15);
+                enemy.body.position.z = zone.z + (zdz / zdist) * (zone.radius + 0.15);
+                enemy.body.velocity.x = (zdx / zdist) * enemySpeed * 0.6;
+                enemy.body.velocity.z = (zdz / zdist) * enemySpeed * 0.6;
+                blockedBySafeZone = true;
+                break;
+            }
+        }
+        if (blockedBySafeZone) continue;
 
         const dx = playerBody.position.x - enemy.body.position.x;
         const dy = playerBody.position.y - enemy.body.position.y;
         const dz = playerBody.position.z - enemy.body.position.z;
         const distance = Math.hypot(dx, dz);
 
-        // Audio 3D por enemigo: cada 5s lejos (>= 22m), acelerando hasta 1.1s cuando está encima
         if (enemy.sound && enemy.sound.buffer) {
             const dist3D = Math.hypot(dx, dy, dz);
             const proximity = THREE.MathUtils.clamp((dist3D - 2.5) / 19.5, 0, 1);
-            const targetInterval = 1.1 + proximity * 3.9; // 1.1s muy cerca -> 5.0s lejos
+            const targetInterval = 1.1 + proximity * 3.9;
 
             if (enemy.soundTimer > targetInterval) {
                 enemy.soundTimer = targetInterval;
@@ -475,8 +571,20 @@ export function updateEnemyAI(delta, level) {
 
         if (distance < 0.01) continue;
 
-        enemy.body.velocity.x = (dx / distance) * enemySpeed;
-        enemy.body.velocity.z = (dz / distance) * enemySpeed;
+        // Si el jugador está leyendo en la zona segura, los enemigos patrullan fuera sin acercarse
+        if (playerInSafeZone) {
+            enemy.body.velocity.x = (-dz / distance) * (enemySpeed * 0.45);
+            enemy.body.velocity.z = (dx / distance) * (enemySpeed * 0.45);
+            continue;
+        }
+
+        if (enemy.isSpider && enemy.isAttacking) {
+            enemy.body.velocity.x = 0;
+            enemy.body.velocity.z = 0;
+        } else {
+            enemy.body.velocity.x = (dx / distance) * enemySpeed;
+            enemy.body.velocity.z = (dz / distance) * enemySpeed;
+        }
 
         if (enemy.isCustomModel) {
             const targetYaw = Math.atan2(dx, dz) + (enemy.yawOffset || 0);
@@ -504,7 +612,7 @@ function repelEnemy(enemy) {
     if (enemy.repelled) return;
 
     enemy.repelled = true;
-    enemy.repelTimer = CONFIG.REPULSION_DURATION;
+    enemy.isAttacking = false;
     disposeEnemySound(enemy);
 
     const direction = new CANNON.Vec3(
@@ -520,17 +628,59 @@ function repelEnemy(enemy) {
         direction.normalize();
     }
 
-    enemy.body.applyImpulse(
-        new CANNON.Vec3(
-            direction.x * CONFIG.REPULSION_IMPULSE,
-            4,
-            direction.z * CONFIG.REPULSION_IMPULSE
-        ),
-        new CANNON.Vec3(0, 0, 0)
-    );
+    if (enemy.isSpider && enemy.actions?.death) {
+        enemy.body.velocity.set(0, 0, 0);
+        enemy.body.applyImpulse(
+            new CANNON.Vec3(direction.x * 7, 1.5, direction.z * 7),
+            new CANNON.Vec3(0, 0, 0)
+        );
+        playEnemyAction(enemy, 'death', 0.08);
+        const clipDuration = enemy.actions.death.getClip()?.duration || 1.1;
+        enemy.repelDuration = Math.max(0.8, clipDuration);
+        enemy.repelTimer = enemy.repelDuration;
+    } else {
+        enemy.repelDuration = CONFIG.REPULSION_DURATION;
+        enemy.repelTimer = enemy.repelDuration;
+        enemy.body.applyImpulse(
+            new CANNON.Vec3(
+                direction.x * CONFIG.REPULSION_IMPULSE,
+                4,
+                direction.z * CONFIG.REPULSION_IMPULSE
+            ),
+            new CANNON.Vec3(0, 0, 0)
+        );
+    }
 
     physicsWorld.removeBody(enemy.sensorBody);
     enemy.damageCooldown = 0;
+}
+
+function hitEnemy(enemy) {
+    if (enemy.repelled) return;
+
+    playHitSound();
+    enemy.hp -= 1;
+
+    if (enemy.hp > 0) {
+        const dir = new CANNON.Vec3(
+            enemy.body.position.x - playerBody.position.x,
+            0,
+            enemy.body.position.z - playerBody.position.z
+        );
+        if (dir.lengthSquared() < 0.0001) {
+            const forward = getPlayerForward();
+            dir.set(forward.x, 0, forward.z);
+        } else {
+            dir.normalize();
+        }
+        enemy.body.applyImpulse(
+            new CANNON.Vec3(dir.x * 8.5, 2.2, dir.z * 8.5),
+            new CANNON.Vec3(0, 0, 0)
+        );
+        return;
+    }
+
+    repelEnemy(enemy);
 }
 
 export function processAttackHits() {
@@ -551,7 +701,7 @@ export function processAttackHits() {
         if (enemy.lastAttackId === state.attackSequenceId) continue;
 
         enemy.lastAttackId = state.attackSequenceId;
-        repelEnemy(enemy);
+        hitEnemy(enemy);
     }
 }
 
@@ -573,12 +723,15 @@ export function updateRepelledEnemies(delta) {
         if (!enemy.repelled) continue;
         enemy.repelTimer -= delta;
 
-        const progress = THREE.MathUtils.clamp(
-            enemy.repelTimer / CONFIG.REPULSION_DURATION,
-            0,
-            1
-        );
-        enemy.mesh.scale.setScalar(progress);
+        const total = enemy.repelDuration || CONFIG.REPULSION_DURATION;
+        const progress = THREE.MathUtils.clamp(enemy.repelTimer / total, 0, 1);
+
+        if (enemy.isSpider && enemy.actions?.death) {
+            const scale = progress > 0.25 ? 1 : progress / 0.25;
+            enemy.mesh.scale.setScalar(scale);
+        } else {
+            enemy.mesh.scale.setScalar(progress);
+        }
 
         if (enemy.repelTimer <= 0) {
             removeEnemy(enemy);
@@ -588,6 +741,7 @@ export function updateRepelledEnemies(delta) {
 
 export function updateEnemyDamage(delta, onDamage) {
     if (state.gameOver) return;
+    if (isInsideSafeZone(playerBody.position.x, playerBody.position.z, 0)) return;
 
     const effectiveRadius = CONFIG.DAMAGE_RADIUS + 0.55;
     const damageRadiusSq = effectiveRadius ** 2;
@@ -599,8 +753,37 @@ export function updateEnemyDamage(delta, onDamage) {
         const dz = enemy.body.position.z - playerBody.position.z;
         const dy = Math.abs(enemy.body.position.y - playerBody.position.y);
         const distSq = dx * dx + dz * dz;
+        const inRange = distSq <= damageRadiusSq && dy <= 1.8;
 
-        if (distSq > damageRadiusSq || dy > 1.8) {
+        if (enemy.isSpider) {
+            if (enemy.isAttacking) {
+                enemy.attackTimer -= delta;
+                if (enemy.attackTimer <= 0) {
+                    enemy.isAttacking = false;
+                    if (inRange) {
+                        onDamage(-(CONFIG.SPIDER_ATTACK_DAMAGE || 30));
+                    }
+                    if (inRange) {
+                        enemy.isAttacking = true;
+                        const atkDuration = enemy.actions?.attack?.getClip()?.duration || 0.9;
+                        enemy.attackTimer = atkDuration;
+                        playEnemyAction(enemy, 'attack', 0.08);
+                    } else {
+                        playEnemyAction(enemy, 'walk', 0.12);
+                    }
+                }
+            } else if (inRange) {
+                enemy.isAttacking = true;
+                const atkDuration = enemy.actions?.attack?.getClip()?.duration || 0.9;
+                enemy.attackTimer = atkDuration;
+                playEnemyAction(enemy, 'attack', 0.08);
+            } else if (enemy.currentAction !== 'walk') {
+                playEnemyAction(enemy, 'walk', 0.12);
+            }
+            continue;
+        }
+
+        if (!inRange) {
             enemy.damageCooldown = Math.max(0, enemy.damageCooldown - delta);
             continue;
         }

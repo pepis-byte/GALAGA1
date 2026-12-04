@@ -8,6 +8,7 @@ export const audioListener = new THREE.AudioListener();
 const audioBuffers = {};
 let ambientSound = null;
 let jumpSound = null;
+let hitSound = null;
 let portalPassSound = null;
 let audioUnlocked = false;
 
@@ -34,7 +35,7 @@ export async function loadGameAudio() {
         ambientSound = new THREE.Audio(audioListener);
         ambientSound.setBuffer(audioBuffers.ambient);
         ambientSound.setLoop(true);
-        ambientSound.setVolume(0.5); // Mitad de volumen en las salas
+        ambientSound.setVolume(0.5);
     }
 
     if (audioBuffers.jump) {
@@ -42,6 +43,13 @@ export async function loadGameAudio() {
         jumpSound.setBuffer(audioBuffers.jump);
         jumpSound.setLoop(false);
         jumpSound.setVolume(0.75);
+    }
+
+    if (audioBuffers.hit) {
+        hitSound = new THREE.Audio(audioListener);
+        hitSound.setBuffer(audioBuffers.hit);
+        hitSound.setLoop(false);
+        hitSound.setVolume(0.9);
     }
 
     if (audioBuffers.portalPass) {
@@ -77,6 +85,13 @@ export function playJumpSound() {
     jumpSound.play();
 }
 
+export function playHitSound() {
+    unlockAndStartAmbient();
+    if (!hitSound || !hitSound.buffer) return;
+    if (hitSound.isPlaying) hitSound.stop();
+    hitSound.play();
+}
+
 export function playPortalPassSound() {
     unlockAndStartAmbient();
     if (!portalPassSound || !portalPassSound.buffer) return;
@@ -108,11 +123,18 @@ export function createPortalIdleSound(parentObject) {
 }
 
 /**
- * Crea un emisor 3D espacializado por enemigo (rat1.mp3 o rat2.mp3)
+ * Crea un emisor 3D espacializado por enemigo:
+ * - Tipo 1 (Araña / rat3) -> rat3.mp3
+ * - Tipo 2 (Rata) -> rat1.mp3 / rat2.mp3
  */
 export function createEnemySound(type, parentObject) {
-    const bufferKey = type === 1 ? 'rat1' : 'rat2';
-    const buffer = audioBuffers[bufferKey] || audioBuffers.rat1 || audioBuffers.rat2;
+    let buffer = null;
+    if (type === 1) {
+        buffer = audioBuffers.rat3 || audioBuffers.rat1 || audioBuffers.rat2;
+    } else {
+        const ratKey = Math.random() < 0.5 ? 'rat2' : 'rat1';
+        buffer = audioBuffers[ratKey] || audioBuffers.rat2 || audioBuffers.rat1;
+    }
     if (!buffer) return null;
 
     const sound = new THREE.PositionalAudio(audioListener);

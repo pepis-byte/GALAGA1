@@ -6,7 +6,7 @@ import { CONFIG, ASSETS, GROUP } from './config.js';
 import { state } from './state.js';
 import { scene, renderer, camera } from './world.js';
 import { physicsWorld } from './physics.js';
-import { playJumpSound } from './audio.js';
+import { playJumpSound, playHitSound } from './audio.js';
 
 export let playerBody = null;
 export let attackSensorBody = null;
@@ -17,8 +17,10 @@ const actions = {};
 const forwardDirection = new THREE.Vector3();
 const rightDirection = new THREE.Vector3();
 
-const COYOTE_TIME_MAX = 0.14;
+const COYOTE_TIME_MAX = 0.16;
 let coyoteTimer = 0;
+let activeRopeObstacle = null;
+let ropeWobbleTimer = 0;
 
 export function initPlayerPhysics() {
     playerBody = new CANNON.Body({
@@ -198,6 +200,26 @@ export function getPlayerRight() {
     return rightDirection.normalize();
 }
 
+function tryToggleInfoBlock() {
+    const ib = state.infoBlock;
+    if (!ib || !playerBody) return;
+
+    const dx = ib.x - playerBody.position.x;
+    const dz = ib.z - playerBody.position.z;
+    const dy = Math.abs(ib.y - playerBody.position.y);
+    const dist = Math.hypot(dx, dz);
+
+    if (dist <= 3.6 && dy <= 2.4) {
+        const forward = getPlayerForward();
+        const dir = new THREE.Vector3(dx, 0, dz).normalize();
+        if (dist < 0.8 || forward.dot(dir) >= 0.25) {
+            state.infoPanelOpen = !state.infoPanelOpen;
+            ib.bumpTimer = 0.25;
+            playHitSound();
+        }
+    }
+}
+
 export function triggerAttack(type) {
     if (state.gameOver) return;
     if (state.attackCooldownRemaining > 0) return;
@@ -207,6 +229,7 @@ export function triggerAttack(type) {
     state.attackCooldownRemaining = CONFIG.ATTACK_COOLDOWN;
     state.attackSequenceId += 1;
 
+    tryToggleInfoBlock();
     playAction(type === 1 ? "attack1" : "attack2", 0.08);
 }
 
@@ -223,36 +246,124 @@ export function refreshGroundedState(delta = 0.016) {
     }
 
     const feetY = playerBody.position.y - CONFIG.PLAYER_HALF_HEIGHT;
-    const edgeMargin = CONFIG.PLAYER_RADIUS + 0.12;
-    const verticalSettled = Math.abs(playerBody.velocity.y) < 1.25;
+    const edgeMargin = CONFIG.PLAYER_RADIUS + 0.14;
+    const verticalSettled = Math.abs(playerBody.velocity.y) < 1.35;
 
     const nearFloor = feetY <= 0.14 && verticalSettled;
 
-    const nearObstacleTop = state.obstacles.some(obs => {
+    let standingObstacle = null;
+
+    for (const obs of state.obstacles) {
         const topY = obs.body.position.y + obs.h / 2;
-        if (Math.abs(feetY - topY) > 0.28 || !verticalSettled) {
-            return false;
+        if (Math.abs(feetY - topY) > 0.30 || !verticalSettled) {
+            continue;
         }
+
+        const dx = playerBody.position.x - obs.x;
+        const dz = playerBody.position.z - obs.z;
 
         if (obs.shape === "cylinder") {
-            const dx = playerBody.position.x - obs.x;
-            const dz = playerBody.position.z - obs.z;
-            return Math.hypot(dx, dz) <= obs.r + edgeMargin;
+            if (Math.hypot(dx, dz) <= obs.r + edgeMargin) {
+                standingObstacle = obs;
+                break;
+            }
+            continue;
         }
 
-        const withinX = Math.abs(playerBody.position.x - obs.x) <= obs.w / 2 + edgeMargin;
-        const withinZ = Math.abs(playerBody.position.z - obs.z) <= obs.d / 2 + edgeMargin;
-        return withinX && withinZ;
-    });
+        let localX = dx;
+        let localZ = dz;
+        if (obs.rotY) {
+            const cos = Math.cos(-obs.rotY);
+            const sin = Math.sin(-obs.rotY);
+            localX = dx * cos - dz * sin;
+            localZ = dx * sin + dz * cos;
+        }
 
-    if (hasPhysicsSupport || nearFloor || nearObstacleTop) {
+        const withinX = Math.abs(localX) <= obs.w / 2 + edgeMargin;
+        const withinZ = Math.abs(localZ) <= obs.d / 2 + edgeMargin;
+        if (withinX && withinZ) {
+            standingObstacle = obs;
+            break;
+        }
+    }
+
+    activeRopeObstacle = standingObstacle?.isTightrope ? standingObstacle : null;
+    state.onTightrope = Boolean(activeRopeObstacle);
+
+    if (hasPhysicsSupport || nearFloor || standingObstacle) {
         state.isGrounded = true;
         coyoteTimer = COYOTE_TIME_MAX;
     } else {
         coyoteTimer = Math.max(0, coyoteTimer - delta);
-        if (coyoteTimer <= 0 || playerBody.velocity.y > 1.2) {
+        if (coyoteTimer <= 0 || playerBody.velocity.y > 1.25) {
             state.isGrounded = false;
         }
+    }
+}
+
+function updateTightropeBalance(delta) {
+    const isBalanceHeld = Boolean(state.keys.KeyE || state.vrBalancePressed);
+    const justTapped = isBalanceHeld && !state.ropeBalancePrevHeld;
+    state.ropeBalancePrevHeld = isBalanceHeld;
+
+    if (!state.onTightrope || !activeRopeObstacle) {
+        ropeWobbleTimer = 0;
+        state.ropeBalance = THREE.MathUtils.damp(state.ropeBalance, 0, 9, delta);
+        state.playerRoll = THREE.MathUtils.damp(state.playerRoll, 0, 9, delta);
+        return;
+    }
+
+    ropeWobbleTimer += delta;
+
+    if (ropeWobbleTimer >= 0.62) {
+        ropeWobbleTimer = 0;
+        state.ropeDriftDir *= -1;
+        if (Math.abs(state.ropeBalance) < 0.25) {
+            state.ropeBalance += state.ropeDriftDir * 0.24;
+        }
+    }
+
+    const speedRatio =
+        Math.hypot(playerBody.velocity.x, playerBody.velocity.z) / Math.max(1, CONFIG.PLAYER_SPEED);
+
+    const driftRate = (1.36 + speedRatio * 1.15) * state.ropeDriftDir;
+    state.ropeBalance += driftRate * delta;
+
+    if (justTapped) {
+        const sign = Math.sign(state.ropeBalance) || state.ropeDriftDir;
+        state.ropeBalance -= sign * 0.19;
+
+        if (Math.abs(state.ropeBalance) < 0.10) {
+            state.ropeDriftDir *= -1;
+            ropeWobbleTimer = 0;
+        }
+    }
+
+    const wobbleWave = Math.sin(state.gameElapsed * 10.5) * 0.06 * Math.min(1, Math.abs(state.ropeBalance) + 0.25);
+    const targetRoll = THREE.MathUtils.clamp(state.ropeBalance, -1, 1) * 0.50 + wobbleWave;
+    state.playerRoll = THREE.MathUtils.damp(state.playerRoll, targetRoll, 16, delta);
+
+    const rotY = activeRopeObstacle.rotY || 0;
+    const perpX = -Math.sin(rotY);
+    const perpZ = Math.cos(rotY);
+
+    const absBal = Math.abs(state.ropeBalance);
+    if (absBal > 0.18) {
+        const slipPush = (absBal - 0.18) * 2.75 * Math.sign(state.ropeBalance);
+        playerBody.velocity.x += perpX * slipPush;
+        playerBody.velocity.z += perpZ * slipPush;
+    }
+
+    if (absBal >= 1.0) {
+        const fallDir = Math.sign(state.ropeBalance) || 1;
+        playerBody.velocity.x = perpX * fallDir * 5.4;
+        playerBody.velocity.z = perpZ * fallDir * 5.4;
+        playerBody.velocity.y = -1.9;
+        state.ropeBalance = 0;
+        state.onTightrope = false;
+        activeRopeObstacle = null;
+        state.isGrounded = false;
+        coyoteTimer = 0;
     }
 }
 
@@ -267,21 +378,27 @@ export function updatePlayerMovement(delta) {
         const forward = getPlayerForward();
         const right = getPlayerRight();
 
-        let moveForward = 0;
-        let moveRight = 0;
+        let moveForward = state.vrMoveY || 0;
+        let moveRight = state.vrMoveX || 0;
+
         if (state.keys.KeyW) moveForward += 1;
         if (state.keys.KeyS) moveForward -= 1;
         if (state.keys.KeyD) moveRight += 1;
         if (state.keys.KeyA) moveRight -= 1;
 
+        moveForward = THREE.MathUtils.clamp(moveForward, -1, 1);
+        moveRight = THREE.MathUtils.clamp(moveRight, -1, 1);
+
         const moveVec = new THREE.Vector3()
             .addScaledVector(forward, moveForward)
             .addScaledVector(right, moveRight);
 
+        const speedMultiplier = state.onTightrope ? 0.52 : 1.0;
+
         if (moveVec.lengthSq() > 0.0001) {
             moveVec.normalize();
-            playerBody.velocity.x = moveVec.x * CONFIG.PLAYER_SPEED;
-            playerBody.velocity.z = moveVec.z * CONFIG.PLAYER_SPEED;
+            playerBody.velocity.x = moveVec.x * CONFIG.PLAYER_SPEED * speedMultiplier;
+            playerBody.velocity.z = moveVec.z * CONFIG.PLAYER_SPEED * speedMultiplier;
         } else {
             playerBody.velocity.x = 0;
             playerBody.velocity.z = 0;
@@ -289,11 +406,14 @@ export function updatePlayerMovement(delta) {
     }
 
     refreshGroundedState(delta);
+    updateTightropeBalance(delta);
 
     const canJump = (state.isGrounded || coyoteTimer > 0) && playerBody.velocity.y <= 1.25;
-    if (state.keys.Space && canJump) {
+    if ((state.keys.Space || state.vrJumpPressed) && canJump) {
         playerBody.velocity.y = CONFIG.JUMP_FORCE;
         state.isGrounded = false;
+        state.onTightrope = false;
+        activeRopeObstacle = null;
         coyoteTimer = 0;
         playJumpSound();
     }
@@ -344,7 +464,10 @@ export function updatePlayerTimersAndAnimation(delta) {
     }
 
     const isMoving = CONFIG.FIRST_PERSON
-        ? (state.keys.KeyW || state.keys.KeyS || state.keys.KeyA || state.keys.KeyD)
+        ? (
+            state.keys.KeyW || state.keys.KeyS || state.keys.KeyA || state.keys.KeyD ||
+            Math.abs(state.vrMoveX) > 0.08 || Math.abs(state.vrMoveY) > 0.08
+        )
         : state.keys.KeyW;
 
     if (isMoving) {
